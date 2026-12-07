@@ -11,6 +11,7 @@ import type { Scenario } from "../core/scenario";
 import type { Sim } from "../core/sim";
 import { STATE_NAME, type Program } from "../program/ast";
 import { ALL_CATEGORIES, defineBlocks, functionsFlyout, toolbox, type Category } from "../program/blocks";
+import { BLOCKLY_MEDIA, watchBlocklyMedia } from "../program/blocklyMedia";
 import { compileWorkspace, type WorkspaceJson } from "../program/compile";
 import { EXAMPLES, exampleById, type Example } from "../program/examples";
 import { btn, download, h, icon, modal, pickFile, store, toast, ICON } from "./dom";
@@ -26,6 +27,15 @@ export const EMPTY_PROGRAM: WorkspaceJson = {
   },
   variables: [],
 };
+
+/** Valor de la opción «Mi programa (modo libre)» en la lista de ejemplos. */
+const FREE_OPTION = "__modo-libre";
+
+/** ¿El programa no tiene nada propio? (Solo «al iniciar» y «repetir continuamente», vacíos.) */
+export function isBlank(ws: WorkspaceJson): boolean {
+  const types = [...JSON.stringify(ws).matchAll(/"type":"([^"]+)"/g)].map((m) => m[1]);
+  return types.every((t) => t === "tp_on_start" || t === "tp_forever") && new Set(types).size === types.length;
+}
 
 export interface ProjectFile {
   tipo: "conduccion-inteligente-proyecto";
@@ -67,6 +77,8 @@ export class ProgramPanel {
   onRun: () => void = () => {};
   onMakeCode: () => void = () => {};
   onExampleLoaded: (ex: Example) => void = () => {};
+  /** «Mi programa (modo libre)»: la aplicación sale de la práctica (si hay una) y llama a openFree(). */
+  onFreeMode: () => void = () => void this.openFree();
 
   constructor(private sim: () => Sim, private resetWorld: () => void) {
     defineBlocks();
@@ -85,10 +97,19 @@ export class ProgramPanel {
     resetBtn.title = "Detiene el programa y vuelve el robot a la salida";
     this.exampleSel = h("select", { class: "select", "aria-label": "Ejemplos resueltos" }) as HTMLSelectElement;
     this.exampleSel.append(h("option", { value: "" }, "Ejemplos resueltos…"));
-    for (const ex of EXAMPLES) this.exampleSel.append(h("option", { value: ex.id }, ex.title));
+    // Arriba de la lista: un programa propio, vacío, en modo libre.
+    this.exampleSel.append(h("option", { value: FREE_OPTION }, "Mi programa (modo libre)"));
+    const group = h("optgroup", { label: "Ejemplos resueltos" });
+    for (const ex of EXAMPLES) group.append(h("option", { value: ex.id }, ex.title));
+    this.exampleSel.append(group);
     this.exampleSel.addEventListener("change", () => {
-      const ex = exampleById(this.exampleSel.value);
+      const value = this.exampleSel.value;
       this.exampleSel.value = "";
+      if (value === FREE_OPTION) {
+        this.onFreeMode();
+        return;
+      }
+      const ex = exampleById(value);
       if (ex) this.openExample(ex);
     });
     const speedSel = h("select", { class: "select", "aria-label": "Velocidad de simulación", title: "Velocidad de la simulación" }) as HTMLSelectElement;
@@ -146,16 +167,19 @@ export class ProgramPanel {
       },
       fontStyle: { family: "Segoe UI, system-ui, sans-serif", weight: "600", size: 12.5 },
     });
+    const fixMedia = watchBlocklyMedia(this.blocklyDiv);
     this.workspace = Blockly.inject(this.blocklyDiv, {
       toolbox: toolbox(this.categories),
       renderer: "zelos",
       theme,
+      media: BLOCKLY_MEDIA,
       trashcan: true,
       zoom: { controls: true, wheel: true, startScale: 0.82, maxScale: 2, minScale: 0.4, scaleSpeed: 1.15 },
       move: { scrollbars: true, drag: true, wheel: false },
       grid: { spacing: 28, length: 2, colour: "#1d2846", snap: true },
       sounds: false,
     });
+    fixMedia();
     this.workspace.addChangeListener(Blockly.Events.disableOrphans);
     this.workspace.registerToolboxCategoryCallback("TP_FUNCIONES", (ws) => functionsFlyout(ws) as never);
     // Al renombrar una función, sus bloques «llamar» se renombran también.
@@ -283,6 +307,39 @@ export class ProgramPanel {
     this.example = null;
     this.loadSlot(this.slot);
     toast("Volviste a tu programa.");
+  }
+
+  /**
+   * «Mi programa (modo libre)»: un programa propio que empieza vacío (solo
+   * «al iniciar» y «repetir continuamente»). Si el programa libre ya tiene
+   * bloques, se pregunta antes de vaciarlo.
+   */
+  async openFree() {
+    this.sim().stopProgram();
+    if (!this.example) this.saveSlot();
+    this.loadSlot("libre");
+    if (isBlank(this.current())) {
+      // Siempre con los dos bloques de partida, aunque se hubiera borrado alguno.
+      this.load(EMPTY_PROGRAM);
+      this.saveSlot();
+      toast("Mi programa (modo libre): empieza a programar desde cero.", "ok");
+      return;
+    }
+    const choice = await modal({
+      title: "Mi programa (modo libre)",
+      narrow: true,
+      body: [h("p", {}, "Tu programa libre ya tiene bloques. ¿Quieres seguir con él o empezar uno vacío?")],
+      actions: [
+        { label: "Seguir con mi programa", value: "keep", cls: "primary" },
+        { label: "Guardar copia en archivo y empezar vacío", value: "save", icon: "save" },
+        { label: "Empezar vacío sin guardar", value: "empty", cls: "danger" },
+      ],
+    });
+    if (choice !== "save" && choice !== "empty") return;
+    if (choice === "save") this.saveFile();
+    this.load(EMPTY_PROGRAM);
+    this.saveSlot();
+    toast("Programa vacío: empieza a programar desde cero.", "ok");
   }
 
   private async copyExample() {

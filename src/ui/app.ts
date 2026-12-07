@@ -73,6 +73,7 @@ export class App {
     this.program = new ProgramPanel(simRef, () => this.resetWorld());
     this.program.onMakeCode = () => openMakeCode(this.program.compile(), this.program.example?.title ?? null);
     this.program.onExampleLoaded = (ex) => this.prepareExample(ex);
+    this.program.onFreeMode = () => this.openFreeProgram();
     this.program.onScenarioFromFile = (s) => this.applyScenario(s, "archivo");
     this.explore = new ExploreUI(simRef, (part) => this.scene?.highlight(part));
     this.practices = new PracticesUI(this);
@@ -236,6 +237,17 @@ export class App {
       l.state = st;
     }
     toast(st === "auto" ? "Semáforo en modo automático." : st === "apagado" ? "Semáforo apagado." : `Semáforo en ${st}.`);
+  }
+
+  /** «Mi programa (modo libre)» en Programar: sale de la práctica (si hay una) y abre el programa libre. */
+  private openFreeProgram() {
+    const p = this.practices.active;
+    if (p) {
+      if (!this.program.example) this.program.saveSlot();
+      this.practices.close();
+      toast(`Saliste de la Práctica ${p.n}. Tu programa de la práctica quedó guardado.`);
+    }
+    void this.program.openFree();
   }
 
   private prepareExample(ex: Example) {
